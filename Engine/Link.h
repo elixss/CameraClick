@@ -14,7 +14,7 @@ typedef NS_ENUM(NSInteger, CCAction) {
 // iPhone Duo: iOS's picture of the Action Button's action does not fit its upright Dynamic Island. With this on, the
 // banner of iPhones without an Island is shown instead. Set before cc_link.
 extern bool cc_banner;
-extern const char *_Nonnull cc_banner_classes[2];        // names, changed by the self test only
+extern const char *_Nonnull cc_banner_classes[2], *_Nonnull cc_ringer_classes[2];        // names, changed by the self test only
 
 #define CC_LINKED "io.github.elixss.cameraclick.linked"      // notify(3) name, state 1 while SpringBoard has the link
 

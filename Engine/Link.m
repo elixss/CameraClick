@@ -110,6 +110,12 @@ static uint64_t choose(const char *expression, uint64_t state, uint64_t slot, ui
     uint64_t go = inv(sample, "invoke", 0, NULL), aim = keep(inv(go, "setTarget:", 1, A(sample))), t[5];
     move_steps(t, expr(expression, 0), state, slot, aim); t[3] = aim; t[4] = go; return run_all(t, 5);
 }
+// An invocation that moves a timer to so many seconds from then on.
+static uint64_t far_timer(uint64_t invocation);
+static uint64_t later(uint64_t timer, const char *seconds, uint64_t state, uint64_t slot) {
+    char f[96]; snprintf(f, sizeof f, "CAST(CAST(now(), 'NSNumber') + %s, 'NSDate')", seconds); uint64_t set = keep(inv(timer, "setFireDate:", 1, A(get(cls("NSDate"), "distantFuture", NULL)))), g[4];
+    move_steps(g, expr(f, 0), state, slot, set); g[3] = set; return run_all(g, 4);
+}
 // ---------------- actions ----------------
 #define CAMERA_APP "app.captureHardwareButton.configurationCoordinator.associatedAppBundleIdentifier"
 #define NEVER 1000
@@ -119,23 +125,11 @@ static uint64_t far_timer(uint64_t invocation) {
     send(get(cls("NSRunLoop"), "mainRunLoop", NULL), "addTimer:forMode:", A(t, str("kCFRunLoopCommonModes"))); return t;
 }
 // The banner that iOS shows for the action on iPhones without a Dynamic Island: SBSystemActionSimplePreviewPresentable-
-// ViewController, posted to the banner manager as SBSystemActionPreviewCoordinator does it, and taken back after 1.8 s.
+// ViewController, posted to the banner manager as SBSystemActionPreviewCoordinator does it, and taken back after 1.8 s. It
+// comes 0.35 s after the action: an action that opens an app makes iOS dismiss every banner first ("dismissOverlays").
 // The view controller belongs to one action and is made again when another one is chosen in Settings.
 bool cc_banner; const char *cc_banner_classes[2] = { "SBSystemActionSimplePreviewPresentableViewController", "BNPresentableIdentification" };
 #define SELECTED "app.actionHardwareButton.systemActionControl.dataSource.selectedSystemAction"
-// Meanwhile the Island stays still, the way Control Center does it: -[SBSystemApertureCoordinator restrictSystemAperture-
-// ToInertWithReason:] gives an assertion, which must be invalidated exactly once (iOS asserts both a second time and none).
-// h = 1 while it is held.
-static uint64_t hush(uint64_t app, uint64_t state, uint64_t slot, uint64_t idle, uint64_t *unhush) {
-    uint64_t why = str("CameraClick"), h = str("h"), zero = get(cls("NSNumber"), "numberWithInt:", A(0)), one = get(cls("NSNumber"), "numberWithInt:", A(1));
-    uint64_t island = key(app, "systemApertureCoordinator"), take = keep(inv(island, "restrictSystemApertureToInertWithReason:", 1, A(why))), put = keep(inv(state, "setValue:forKey:", 2, A(zero, str("hold"))));
-    uint64_t t[5] = { take, inv(take, "getReturnValue:", 1, A(slot)), inv(put, "setArgument:atIndex:", 2, A(slot, 2)), put, keep(inv(state, "setValue:forKey:", 2, A(one, h))) };
-    // the assertion's class is only known from an assertion: take one now and give it back at once
-    uint64_t sample = get(island, "restrictSystemApertureToInertWithReason:", A(why)), give = inv(sample, "invalidateWithReason:", 1, A(why)), aim = inv(give, "setTarget:", 1, A(sample)), g[6]; send(sample, "invalidateWithReason:", A(why));
-    move_steps(g, expr("hold", 0), state, slot, aim); g[3] = aim; g[4] = keep(inv(state, "setValue:forKey:", 2, A(zero, h))); g[5] = give;
-    send(state, "setObject:forKey:", A(zero, h)); send(state, "setObject:forKey:", A(run_all(t, 5), str("take"))); send(state, "setObject:forKey:", A(run_all(g, 6), str("give")));
-    *unhush = choose("TERNARY(h == 1, give, idle)", state, slot, idle); return choose("TERNARY(h == 0, take, idle)", state, slot, idle);
-}
 static uint64_t banner(uint64_t app, uint64_t control, uint64_t state, uint64_t slot) {
     uint64_t now = msg(key(control, "dataSource"), "valueForKey:", A(str("selectedSystemAction")), 0, 1), none = inv(state, "count", 0, NULL); if (g_error || !now) return none;       // no action chosen
     uint64_t c = cls(cc_banner_classes[0]), vc = get(msg(c, "alloc", NULL, 0, 0), "initWithSystemAction:", A(now)), manager = get(app, "bannerManager", NULL);
@@ -149,10 +143,29 @@ static uint64_t banner(uint64_t app, uint64_t control, uint64_t state, uint64_t 
     send(state, "setObject:forKey:", A(run_all(p, 4), str("post")));
     uint64_t who = get(cls(cc_banner_classes[1]), "identificationWithRequesterIdentifier:", A(get(c, "requesterIdentifier", NULL)));
     uint64_t revoke = keep(inv(manager, "revokePresentablesWithIdentification:reason:options:userInfo:error:", 5, A(who, str("CameraClick"), 0, 0, 0)));
-    uint64_t unhush = 0, quiet = hush(app, state, slot, none, &unhush), gone = run_all((uint64_t[2]){ unhush, revoke }, 2);
-    uint64_t date = keep(inv(far_timer(gone), "setFireDate:", 1, A(get(cls("NSDate"), "distantFuture", NULL)))), g[4]; move_steps(g, expr("CAST(CAST(now(), 'NSNumber') + 1.8, 'NSDate')", 0), state, slot, date); g[3] = date;
-    uint64_t b[4] = { quiet, choose("TERNARY(vc.systemAction == " SELECTED ", idle, renew)", state, slot, none), choose("TERNARY(vc.presentableAppearingOrAppeared == YES, idle, post)", state, slot, none), run_all(g, 4) };
-    return run_all(b, 4);
+    uint64_t b[3] = { choose("TERNARY(vc.systemAction == " SELECTED ", idle, renew)", state, slot, none), choose("TERNARY(vc.presentableAppearingOrAppeared == YES, idle, post)", state, slot, none), later(far_timer(revoke), "1.8", state, slot) };
+    return later(far_timer(run_all(b, 3)), "0.35", state, slot);
+}
+// iOS's own picture for Silent Mode: SBRingerAlertElement in the Dynamic Island, SBRingerHUDViewController as a banner. The
+// ringer control is their delegate: it presents them and takes them back. One is made for every press, as iOS does it:
+//   o = [[class alloc] init...];  o.delegate = ringer;  ringer.<ivar> = o;  [o presentForMuteChange:YES];  [o autorelease]
+// (No keep() here: an invocation with retained arguments holds on to every argument it ever had.)
+const char *cc_ringer_classes[2] = { "SBRingerAlertElement", "SBRingerHUDViewController" };
+static uint64_t ringer_picture(uint64_t ringer, uint64_t state, uint64_t slot, uint64_t read_new) {
+    const char *ivar = cc_banner ? "ringerHUDViewController" : "ringerAlertElement"; char none_yet[80]; uint64_t c = cls(cc_ringer_classes[cc_banner]), idle = inv(state, "count", 0, NULL), raw0 = msg(c, "alloc", NULL, 0, 0);
+    uint64_t o = cc_banner ? get(raw0, "initWithActivatedForPreviewing:", A(0)) : get(raw0, "initWithSource:ringerSilent:forPreviewing:", A(0, 0, 0));       // for the signatures only
+    uint64_t alloc = inv(c, "alloc", 0, NULL), init = inv(o, cc_banner ? "initWithActivatedForPreviewing:" : "initWithSource:ringerSilent:forPreviewing:", 0, NULL), aim = inv(init, "setTarget:", 1, A(o));
+    uint64_t silent = inv(o, "setRingerSilent:", 0, NULL), get_new = inv(read_new, "getReturnValue:", 1, A(slot));
+    uint64_t use[4] = { inv(o, "setDelegate:", 1, A(ringer)), inv(o, "presentForMuteChange:", 1, A(1)), inv(o, "autorelease", 0, NULL), silent }, own = inv(ringer, "setValue:forKey:", 2, A(state, str(ivar))), t[32]; int n = 0;
+    t[n++] = alloc; t[n++] = inv(alloc, "getReturnValue:", 1, A(slot)); t[n++] = inv(aim, "setArgument:atIndex:", 2, A(slot, 2)); t[n++] = aim;
+    if (!cc_banner) { t[n++] = read_new; t[n++] = get_new; t[n++] = inv(init, "setArgument:atIndex:", 2, A(slot, 3)); }
+    t[n++] = init; t[n++] = inv(init, "getReturnValue:", 1, A(slot));
+    for (int i = 0; i < 4; i++) { uint64_t to = inv(use[i], "setTarget:", 1, A(o)); t[n++] = inv(to, "setArgument:atIndex:", 2, A(slot, 2)); t[n++] = to; }
+    t[n++] = inv(own, "setArgument:atIndex:", 2, A(slot, 2)); t[n++] = use[0]; t[n++] = own;
+    if (cc_banner) { t[n++] = read_new; t[n++] = get_new; t[n++] = inv(silent, "setArgument:atIndex:", 2, A(slot, 2)); t[n++] = silent; }
+    t[n++] = use[1]; t[n++] = use[2];
+    send(state, "setObject:forKey:", A(ringer, str("ringer"))); send(state, "setObject:forKey:", A(idle, str("idle"))); send(state, "setObject:forKey:", A(run_all(t, n), str("picture")));
+    snprintf(none_yet, sizeof none_yet, "TERNARY(ringer.%s == nil, picture, idle)", ivar); return choose(none_yet, state, slot, idle);
 }
 static uint64_t action(CCAction which, uint64_t app, uint64_t manager, uint64_t ringer, uint64_t state, uint64_t slot) {
     switch (which) {
@@ -162,7 +175,7 @@ static uint64_t action(CCAction which, uint64_t app, uint64_t manager, uint64_t 
             uint64_t down = inv(b, "performActionsForButtonDown:", 0, NULL), hold = inv(b, "performActionsForButtonLongPress:", 0, NULL), up = inv(b, "performActionsForButtonUp:", 0, NULL);
             // iPhone Duo: the banner instead of iOS's own picture, Up at once. (Taking the
             // preview coordinator away while the action starts is no way: SBAbstractSystemActionExecutor asserts it.)
-            if (cc_banner) return run_all((uint64_t[4]){ banner(app, key(b, "systemActionControl"), state, slot), down, hold, up }, 4);
+            if (cc_banner) return run_all((uint64_t[4]){ down, hold, up, banner(app, key(b, "systemActionControl"), state, slot) }, 4);
             uint64_t date = keep(inv(far_timer(up), "setFireDate:", 1, A(get(cls("NSDate"), "distantFuture", NULL)))), g[4];
             move_steps(g, expr("CAST(CAST(now(), 'NSNumber') + 1, 'NSDate')", 0), state, slot, date); g[3] = date; uint64_t later = run_all(g, 4);
             send(state, "setObject:forKey:", A(run_all((uint64_t[3]){ down, hold, later }, 3), str("press")));
@@ -174,8 +187,8 @@ static uint64_t action(CCAction which, uint64_t app, uint64_t manager, uint64_t 
             uint64_t set = keep(inv(ringer, "setRingerMuted:withFeedback:reason:clientType:", 4, A(0, 1, str("Camera Control"), 1)));
             uint64_t read = keep(inv(unmuted, "evaluateWithObject:", 1, A(ringer)));
             // the slot is eight bytes wide, the answer one: the setter's argument is read as one byte too
-            uint64_t v[4] = { read, inv(read, "getReturnValue:", 1, A(slot)), inv(set, "setArgument:atIndex:", 2, A(slot, 2)), set };
-            return run_all(v, 4); }
+            uint64_t v[5] = { ringer_picture(ringer, state, slot, read), read, inv(read, "getReturnValue:", 1, A(slot)), inv(set, "setArgument:atIndex:", 2, A(slot, 2)), set };
+            return run_all(v, 5); }
         case CCActionCamera: {
             uint64_t open = keep(inv(key(app, "captureHardwareButton"), "simulateClickActivationLaunchForBundleIdentifier:completion:", 1, A(str("com.apple.camera")))), v[4];
             move_steps(v, expr("TERNARY(" CAMERA_APP " == nil, 'com.apple.camera', " CAMERA_APP ")", 0), state, slot, open); v[3] = open;
