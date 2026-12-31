@@ -8,6 +8,7 @@
 #include <sys/sysctl.h>
 #include <sys/time.h>
 #include <time.h>
+#include <notify.h>
 #include <unistd.h>
 #include <stdatomic.h>
 
@@ -45,7 +46,10 @@ static struct timeval boot_time(void) { struct timeval t = {0}; size_t n = sizeo
 static BOOL same_boot(double a, double b) { return a > 0 && b > 0 && fabs(a - b) < 60; }
 static BOOL marked(NSString *key) { NSString *v = [NSUserDefaults.standardUserDefaults stringForKey:key]; if ([v hasPrefix:@"boot-"]) v = [v substringFromIndex:5]; return same_boot(v.doubleValue, (double)boot_time().tv_sec); }
 static void mark(NSString *key, BOOL on) { NSUserDefaults *d = NSUserDefaults.standardUserDefaults; if (on) [d setDouble:(double)boot_time().tv_sec forKey:key]; else [d removeObjectForKey:key]; CFPreferencesAppSynchronize(kCFPreferencesCurrentApplication); }
-bool cc_active(void) { return marked(@"active.boot"); }
+bool cc_active(void) {
+    if (!marked(@"active.boot")) return false; if (![NSUserDefaults.standardUserDefaults boolForKey:@"active.told"]) return true;      // linked by a version that did not tell
+    int token; uint64_t on = 0; if (notify_register_check(CC_LINKED, &token)) return true; notify_get_state(token, &on); notify_cancel(token); return on == 1;
+}
 bool cc_needs_restart(void) { return marked(@"failed.boot"); }
 bool cc_connected(void) { return g_inj_ready != 0; }
 // Right after a restart SpringBoard's threads come and go. Reading one that has just ended is a kernel panic.
@@ -91,7 +95,7 @@ static NSString *button_set(bool on) {
 static NSObject *gate(void) { static NSObject *g; static dispatch_once_t once; dispatch_once(&once, ^{ g = [NSObject new]; }); return g; }
 NSString *cc_activate(CCAction one, CCAction two, CCAction three) { @synchronized (gate()) {
     cc_banner = cc_button_optional();
-    NSString *e = connect_springboard() ?: cc_link(one, two, three, 0); if (!e) mark(@"active.boot", YES);
+    NSString *e = connect_springboard() ?: cc_link(one, two, three, 0); if (!e) { mark(@"active.boot", YES); [NSUserDefaults.standardUserDefaults setBool:YES forKey:@"active.told"]; }
     app_log(e ? "=== failed ===" : "=== active ==="); return e;
 } }
 NSString *cc_deactivate(void) { @synchronized (gate()) {

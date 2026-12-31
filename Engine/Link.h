@@ -16,6 +16,8 @@ typedef NS_ENUM(NSInteger, CCAction) {
 extern bool cc_banner;
 extern const char *_Nonnull cc_banner_classes[2];        // names, changed by the self test only
 
+#define CC_LINKED "io.github.elixss.cameraclick.linked"      // notify(3) name, state 1 while SpringBoard has the link
+
 // Connects one, two and three clicks. Replaces an earlier link, also one made by Camera Torch.
 // `application` 0 = SpringBoard's own; the self test passes a model. nil = linked, else what went wrong.
 NSString *_Nullable cc_link(CCAction one, CCAction two, CCAction three, uint64_t application);
