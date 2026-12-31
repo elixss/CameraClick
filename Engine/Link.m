@@ -123,6 +123,19 @@ static uint64_t far_timer(uint64_t invocation) {
 // The view controller belongs to one action and is made again when another one is chosen in Settings.
 bool cc_banner; const char *cc_banner_classes[2] = { "SBSystemActionSimplePreviewPresentableViewController", "BNPresentableIdentification" };
 #define SELECTED "app.actionHardwareButton.systemActionControl.dataSource.selectedSystemAction"
+// Meanwhile the Island stays still, the way Control Center does it: -[SBSystemApertureCoordinator restrictSystemAperture-
+// ToInertWithReason:] gives an assertion, which must be invalidated exactly once (iOS asserts both a second time and none).
+// h = 1 while it is held.
+static uint64_t hush(uint64_t app, uint64_t state, uint64_t slot, uint64_t idle, uint64_t *unhush) {
+    uint64_t why = str("CameraClick"), h = str("h"), zero = get(cls("NSNumber"), "numberWithInt:", A(0)), one = get(cls("NSNumber"), "numberWithInt:", A(1));
+    uint64_t island = key(app, "systemApertureCoordinator"), take = keep(inv(island, "restrictSystemApertureToInertWithReason:", 1, A(why))), put = keep(inv(state, "setValue:forKey:", 2, A(zero, str("hold"))));
+    uint64_t t[5] = { take, inv(take, "getReturnValue:", 1, A(slot)), inv(put, "setArgument:atIndex:", 2, A(slot, 2)), put, keep(inv(state, "setValue:forKey:", 2, A(one, h))) };
+    // the assertion's class is only known from an assertion: take one now and give it back at once
+    uint64_t sample = get(island, "restrictSystemApertureToInertWithReason:", A(why)), give = inv(sample, "invalidateWithReason:", 1, A(why)), aim = inv(give, "setTarget:", 1, A(sample)), g[6]; send(sample, "invalidateWithReason:", A(why));
+    move_steps(g, expr("hold", 0), state, slot, aim); g[3] = aim; g[4] = keep(inv(state, "setValue:forKey:", 2, A(zero, h))); g[5] = give;
+    send(state, "setObject:forKey:", A(zero, h)); send(state, "setObject:forKey:", A(run_all(t, 5), str("take"))); send(state, "setObject:forKey:", A(run_all(g, 6), str("give")));
+    *unhush = choose("TERNARY(h == 1, give, idle)", state, slot, idle); return choose("TERNARY(h == 0, take, idle)", state, slot, idle);
+}
 static uint64_t banner(uint64_t app, uint64_t control, uint64_t state, uint64_t slot) {
     uint64_t now = msg(key(control, "dataSource"), "valueForKey:", A(str("selectedSystemAction")), 0, 1), none = inv(state, "count", 0, NULL); if (g_error || !now) return none;       // no action chosen
     uint64_t c = cls(cc_banner_classes[0]), vc = get(msg(c, "alloc", NULL, 0, 0), "initWithSystemAction:", A(now)), manager = get(app, "bannerManager", NULL);
@@ -136,9 +149,10 @@ static uint64_t banner(uint64_t app, uint64_t control, uint64_t state, uint64_t 
     send(state, "setObject:forKey:", A(run_all(p, 4), str("post")));
     uint64_t who = get(cls(cc_banner_classes[1]), "identificationWithRequesterIdentifier:", A(get(c, "requesterIdentifier", NULL)));
     uint64_t revoke = keep(inv(manager, "revokePresentablesWithIdentification:reason:options:userInfo:error:", 5, A(who, str("CameraClick"), 0, 0, 0)));
-    uint64_t date = keep(inv(far_timer(revoke), "setFireDate:", 1, A(get(cls("NSDate"), "distantFuture", NULL)))), g[4]; move_steps(g, expr("CAST(CAST(now(), 'NSNumber') + 1.8, 'NSDate')", 0), state, slot, date); g[3] = date;
-    uint64_t b[3] = { choose("TERNARY(vc.systemAction == " SELECTED ", idle, renew)", state, slot, none), choose("TERNARY(vc.presentableAppearingOrAppeared == YES, idle, post)", state, slot, none), run_all(g, 4) };
-    return run_all(b, 3);
+    uint64_t unhush = 0, quiet = hush(app, state, slot, none, &unhush), gone = run_all((uint64_t[2]){ unhush, revoke }, 2);
+    uint64_t date = keep(inv(far_timer(gone), "setFireDate:", 1, A(get(cls("NSDate"), "distantFuture", NULL)))), g[4]; move_steps(g, expr("CAST(CAST(now(), 'NSNumber') + 1.8, 'NSDate')", 0), state, slot, date); g[3] = date;
+    uint64_t b[4] = { quiet, choose("TERNARY(vc.systemAction == " SELECTED ", idle, renew)", state, slot, none), choose("TERNARY(vc.presentableAppearingOrAppeared == YES, idle, post)", state, slot, none), run_all(g, 4) };
+    return run_all(b, 4);
 }
 static uint64_t action(CCAction which, uint64_t app, uint64_t manager, uint64_t ringer, uint64_t state, uint64_t slot) {
     switch (which) {
@@ -146,7 +160,7 @@ static uint64_t action(CCAction which, uint64_t app, uint64_t manager, uint64_t 
             uint64_t b = msg(app, "valueForKey:", A(str("actionHardwareButton")), 0, 1);
             if (!b) { fail(@"SpringBoard has no Action Button at the moment. Turn it on in CameraClick, restart the iPhone, then try again."); return 0; }
             uint64_t down = inv(b, "performActionsForButtonDown:", 0, NULL), hold = inv(b, "performActionsForButtonLongPress:", 0, NULL), up = inv(b, "performActionsForButtonUp:", 0, NULL);
-            // iPhone Duo: Up at once, so that iOS's own picture has no time to open, and the banner instead. (Taking the
+            // iPhone Duo: the banner instead of iOS's own picture, Up at once. (Taking the
             // preview coordinator away while the action starts is no way: SBAbstractSystemActionExecutor asserts it.)
             if (cc_banner) return run_all((uint64_t[4]){ banner(app, key(b, "systemActionControl"), state, slot), down, hold, up }, 4);
             uint64_t date = keep(inv(far_timer(up), "setFireDate:", 1, A(get(cls("NSDate"), "distantFuture", NULL)))), g[4];
