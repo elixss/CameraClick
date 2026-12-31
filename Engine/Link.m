@@ -105,6 +105,11 @@ static void move_steps(uint64_t *steps, uint64_t e, uint64_t state, uint64_t slo
     steps[2] = inv(into, "setArgument:atIndex:", 2, A(slot, 2));
 }
 
+// Runs whichever invocation the expression gives.
+static uint64_t choose(const char *expression, uint64_t state, uint64_t slot, uint64_t sample) {
+    uint64_t go = inv(sample, "invoke", 0, NULL), aim = keep(inv(go, "setTarget:", 1, A(sample))), t[5];
+    move_steps(t, expr(expression, 0), state, slot, aim); t[3] = aim; t[4] = go; return run_all(t, 5);
+}
 // ---------------- actions ----------------
 #define CAMERA_APP "app.captureHardwareButton.configurationCoordinator.associatedAppBundleIdentifier"
 #define NEVER 1000
@@ -113,19 +118,44 @@ static uint64_t far_timer(uint64_t invocation) {
     uint64_t t = msg(cls("NSTimer"), "timerWithTimeInterval:target:selector:userInfo:repeats:", A(invocation, sel("invoke"), 0, 1), 1e9, 1); if (!t) fail(@"no timer");
     send(get(cls("NSRunLoop"), "mainRunLoop", NULL), "addTimer:forMode:", A(t, str("kCFRunLoopCommonModes"))); return t;
 }
+// The banner that iOS shows for the action on iPhones without a Dynamic Island: SBSystemActionSimplePreviewPresentable-
+// ViewController, posted to the banner manager as SBSystemActionPreviewCoordinator does it, and taken back after 1.8 s.
+// The view controller belongs to one action and is made again when another one is chosen in Settings.
+bool cc_banner; const char *cc_banner_classes[2] = { "SBSystemActionSimplePreviewPresentableViewController", "BNPresentableIdentification" };
+#define SELECTED "app.actionHardwareButton.systemActionControl.dataSource.selectedSystemAction"
+static uint64_t banner(uint64_t app, uint64_t control, uint64_t state, uint64_t slot) {
+    uint64_t now = msg(key(control, "dataSource"), "valueForKey:", A(str("selectedSystemAction")), 0, 1), none = inv(state, "count", 0, NULL); if (g_error || !now) return none;       // no action chosen
+    uint64_t c = cls(cc_banner_classes[0]), vc = get(msg(c, "alloc", NULL, 0, 0), "initWithSystemAction:", A(now)), manager = get(app, "bannerManager", NULL);
+    send(state, "setObject:forKey:", A(vc, str("vc")));
+    // vc = [[class alloc] initWithSystemAction:<selected>]
+    uint64_t alloc = inv(c, "alloc", 0, NULL), init = inv(vc, "initWithSystemAction:", 0, NULL), aim = inv(init, "setTarget:", 1, A(vc)), put = keep(inv(state, "setValue:forKey:", 2, A(vc, str("vc")))), r[11];
+    r[0] = alloc; r[1] = inv(alloc, "getReturnValue:", 1, A(slot)); r[2] = inv(aim, "setArgument:atIndex:", 2, A(slot, 2)); r[3] = aim;
+    move_steps(r + 4, expr(SELECTED, 0), state, slot, init); r[7] = init; r[8] = inv(init, "getReturnValue:", 1, A(slot)); r[9] = inv(put, "setArgument:atIndex:", 2, A(slot, 2)); r[10] = put;
+    send(state, "setObject:forKey:", A(run_all(r, 11), str("renew"))); send(state, "setObject:forKey:", A(none, str("idle"))   /* ("none" is a word of NSPredicate) */);
+    uint64_t post = keep(inv(manager, "postPresentable:withOptions:userInfo:error:", 4, A(vc, 1, 0, 0))), p[4]; move_steps(p, expr("vc", 0), state, slot, post); p[3] = post;
+    send(state, "setObject:forKey:", A(run_all(p, 4), str("post")));
+    uint64_t who = get(cls(cc_banner_classes[1]), "identificationWithRequesterIdentifier:", A(get(c, "requesterIdentifier", NULL)));
+    uint64_t revoke = keep(inv(manager, "revokePresentablesWithIdentification:reason:options:userInfo:error:", 5, A(who, str("CameraClick"), 0, 0, 0)));
+    uint64_t date = keep(inv(far_timer(revoke), "setFireDate:", 1, A(get(cls("NSDate"), "distantFuture", NULL)))), g[4]; move_steps(g, expr("CAST(CAST(now(), 'NSNumber') + 1.8, 'NSDate')", 0), state, slot, date); g[3] = date;
+    uint64_t b[3] = { choose("TERNARY(vc.systemAction == " SELECTED ", idle, renew)", state, slot, none), choose("TERNARY(vc.presentableAppearingOrAppeared == YES, idle, post)", state, slot, none), run_all(g, 4) };
+    return run_all(b, 3);
+}
 static uint64_t action(CCAction which, uint64_t app, uint64_t manager, uint64_t ringer, uint64_t state, uint64_t slot) {
     switch (which) {
         case CCActionActionButton: {
             uint64_t b = msg(app, "valueForKey:", A(str("actionHardwareButton")), 0, 1);
             if (!b) { fail(@"SpringBoard has no Action Button at the moment. Turn it on in CameraClick, restart the iPhone, then try again."); return 0; }
+            uint64_t none = inv(state, "count", 0, NULL), off = none, on = none, show = none;
+            if (cc_banner) {        // no preview coordinator while the action starts: iOS performs it without its own picture
+                uint64_t control = key(b, "systemActionControl"), coordinator = key(control, "previewCoordinator"), k = str("previewCoordinator");
+                off = keep(inv(control, "setValue:forKey:", 2, A(0, k))); on = keep(inv(control, "setValue:forKey:", 2, A(coordinator, k))); show = banner(app, control, state, slot);
+            }
             uint64_t down = inv(b, "performActionsForButtonDown:", 0, NULL), hold = inv(b, "performActionsForButtonLongPress:", 0, NULL), up = inv(b, "performActionsForButtonUp:", 0, NULL);
             uint64_t date = keep(inv(far_timer(up), "setFireDate:", 1, A(get(cls("NSDate"), "distantFuture", NULL)))), g[4];
             move_steps(g, expr("CAST(CAST(now(), 'NSNumber') + 1, 'NSDate')", 0), state, slot, date); g[3] = date; uint64_t later = run_all(g, 4);
-            send(state, "setObject:forKey:", A(run_all((uint64_t[3]){ down, hold, later }, 3), str("press")));
-            send(state, "setObject:forKey:", A(run_all((uint64_t[4]){ up, down, hold, later }, 4), str("repress")));     // the button is still held by the click before
-            uint64_t go = inv(down, "invoke", 0, NULL), aim = keep(inv(go, "setTarget:", 1, A(down))), t[5];
-            move_steps(t, expr("TERNARY(app.actionHardwareButton.buttonActiveAssertion == nil, press, repress)", 0), state, slot, aim); t[3] = aim; t[4] = go;
-            return run_all(t, 5); }
+            send(state, "setObject:forKey:", A(run_all((uint64_t[6]){ show, off, down, hold, on, later }, 6), str("press")));
+            send(state, "setObject:forKey:", A(run_all((uint64_t[7]){ show, up, off, down, hold, on, later }, 7), str("repress")));     // the button is still held by the click before
+            return choose("TERNARY(app.actionHardwareButton.buttonActiveAssertion == nil, press, repress)", state, slot, down); }
         case CCActionFlashlight: return inv(manager, "flashlightActivityElementRequestsTogglingFlashlight:", 0, NULL);
         case CCActionSilentMode: {
             uint64_t unmuted = get(cls("NSPredicate"), "predicateWithFormat:argumentArray:", A(str("ringerMuted == NO"), 0));

@@ -90,6 +90,7 @@ static NSString *button_set(bool on) {
 }
 static NSObject *gate(void) { static NSObject *g; static dispatch_once_t once; dispatch_once(&once, ^{ g = [NSObject new]; }); return g; }
 NSString *cc_activate(CCAction one, CCAction two, CCAction three) { @synchronized (gate()) {
+    cc_banner = cc_button_optional();
     NSString *e = connect_springboard() ?: cc_link(one, two, three, 0); if (!e) mark(@"active.boot", YES);
     app_log(e ? "=== failed ===" : "=== active ==="); return e;
 } }

@@ -5,9 +5,32 @@
 #import <objc/runtime.h>
 static NSMutableString *gLog; static double gLast;
 static void note(NSString *s) { [gLog appendString:s]; if (!NSThread.isMainThread) [gLog appendString:@"!"]; gLast = CFAbsoluteTimeGetCurrent(); }
-@interface CCMActionButton : NSObject { @public id _buttonActiveAssertion; BOOL _suppressed, _suppressNext, _performed; double _shown, _since; } @end
+// The parts behind the banner: the control previews through its coordinator, or performs without one.
+@interface CCMSource : NSObject { @public id _action; } @end
+@implementation CCMSource
+- (id)selectedSystemAction { return _action; }
+@end
+@interface CCMControl : NSObject { @public id _previewCoordinator; CCMSource *_dataSource; } @end
+@implementation CCMControl @end
+@interface CCMBanner : NSObject { @public id _action; BOOL _shown; } @end
+@implementation CCMBanner
++ (NSString *)requesterIdentifier { return @"ccm"; }
+- (id)initWithSystemAction:(id)a { if ((self = [super init])) _action = a; return self; }
+- (id)systemAction { return _action; }
+- (BOOL)isPresentableAppearingOrAppeared { return _shown; }
+@end
+@interface CCMWho : NSObject { @public NSString *_r; } @end
+@implementation CCMWho
++ (id)identificationWithRequesterIdentifier:(NSString *)r { CCMWho *w = [self new]; w->_r = r; return w; }
+@end
+@interface CCMBanners : NSObject { @public CCMBanner *_now; double _since, _for; } @end
+@implementation CCMBanners
+- (BOOL)postPresentable:(CCMBanner *)p withOptions:(NSUInteger)o userInfo:(id)u error:(NSError **)e { note(_now || o != 1 || u || e || ![p isKindOfClass:CCMBanner.class] ? @"?" : [p->_action isEqual:@"one"] ? @"1" : @"2"); _now = p; p->_shown = YES; _since = CFAbsoluteTimeGetCurrent(); return YES; }
+- (id)revokePresentablesWithIdentification:(CCMWho *)w reason:(NSString *)r options:(NSUInteger)o userInfo:(id)u error:(NSError **)e { if (_now && [w->_r isEqual:@"ccm"]) { _for = CFAbsoluteTimeGetCurrent() - _since; _now->_shown = NO; _now = nil; note(@"."); } return nil; }
+@end
+@interface CCMActionButton : NSObject { @public id _buttonActiveAssertion; BOOL _suppressed, _suppressNext, _performed; double _shown, _since; CCMControl *_systemActionControl; } @end
 @implementation CCMActionButton     // the state machine of the three native methods
-- (void)performActionsForButtonDown:(id)e { if (_buttonActiveAssertion || e) { note(@"?"); return; } _buttonActiveAssertion = [NSObject new]; _suppressed = _suppressNext; _performed = NO; _since = CFAbsoluteTimeGetCurrent(); }
+- (void)performActionsForButtonDown:(id)e { if (_buttonActiveAssertion || e) { note(@"?"); return; } _buttonActiveAssertion = [NSObject new]; _suppressed = _suppressNext; _performed = NO; if (_systemActionControl->_previewCoordinator) note(@"i"); _since = CFAbsoluteTimeGetCurrent(); }
 - (void)performActionsForButtonLongPress:(id)e { if (_suppressed || _performed) { note(@"s"); return; } _performed = YES; note(@"B"); }
 - (void)performActionsForButtonUp:(id)e { if (!_buttonActiveAssertion) note(@"?"); _buttonActiveAssertion = nil; _shown = CFAbsoluteTimeGetCurrent() - _since; }
 @end
@@ -49,12 +72,13 @@ static void note(NSString *s) { [gLog appendString:s]; if (!NSThread.isMainThrea
 @end
 @interface CCMCoordinator : NSObject { @public CCMFlashlight *_flashlightActivityManager; CCMRinger *_ringerControl; } @end
 @implementation CCMCoordinator @end
-@interface CCMApplication : NSObject { @public CCMCoordinator *_c; CCMCapture *_captureHardwareButton; CCMActionButton *_actionHardwareButton; } @end
+@interface CCMApplication : NSObject { @public CCMCoordinator *_c; CCMCapture *_captureHardwareButton; CCMActionButton *_actionHardwareButton; CCMBanners *_banners; } @end
 @implementation CCMApplication
 - (id)appIntentsCoordinator { return _c; }
+- (id)bannerManager { return _banners; }
 @end
 static CCMApplication *model(void) { CCMApplication *a = [CCMApplication new]; a->_c = [CCMCoordinator new]; a->_c->_flashlightActivityManager = [CCMFlashlight new]; a->_c->_ringerControl = [CCMRinger new];
-    a->_captureHardwareButton = [CCMCapture new]; a->_captureHardwareButton->_clickCountToActivateApp = 1; [a->_captureHardwareButton reset]; a->_captureHardwareButton->_configurationCoordinator = [CCMConfig new]; a->_captureHardwareButton->_scene = [CCMScene new]; a->_captureHardwareButton->_scene->_light = [CCMLight new]; a->_captureHardwareButton->_scene->_light->_on = YES; a->_actionHardwareButton = [CCMActionButton new]; return a; }
+    a->_captureHardwareButton = [CCMCapture new]; a->_captureHardwareButton->_clickCountToActivateApp = 1; [a->_captureHardwareButton reset]; a->_captureHardwareButton->_configurationCoordinator = [CCMConfig new]; a->_captureHardwareButton->_scene = [CCMScene new]; a->_captureHardwareButton->_scene->_light = [CCMLight new]; a->_captureHardwareButton->_scene->_light->_on = YES; a->_actionHardwareButton = [CCMActionButton new]; a->_banners = [CCMBanners new]; a->_actionHardwareButton->_systemActionControl = [CCMControl new]; a->_actionHardwareButton->_systemActionControl->_dataSource = [CCMSource new]; a->_actionHardwareButton->_systemActionControl->_dataSource->_action = @"one"; return a; }
 #define P(a) ((uint64_t)(__bridge void *)(a))
 static NSString *const kName = @"SBCaptureHardwareButtonPressNotification";
 static void on_main(void (^b)(void)) { if (NSThread.isMainThread) b(); else dispatch_sync(dispatch_get_main_queue(), b); }
@@ -116,6 +140,14 @@ NSString *link_self_test(void (^record)(NSString *), BOOL faults) {
     clicks(1, 0); wait_s(0.6); check(@"and the next one", @"F");
     // the iOS setting is changed meanwhile: iOS acts once, then no more
     on_main(^{ cap->_clickCountToActivateApp = 1; [cap reset]; }); clicks(1, 0); wait_s(0.6); check(@"iOS setting changed", @"iF"); clicks(1, 0); wait_s(0.6); check(@"iOS is held back again", @"F");
+    // iPhone Duo: the banner instead of the picture in the Island ("i")
+    cc_banner = true; cc_banner_classes[0] = "CCMBanner"; cc_banner_classes[1] = "CCMWho"; CCMControl *control = b->_systemActionControl; NSObject *coordinator = control->_previewCoordinator = [NSObject new];
+    if (link(a, B, O, O)) return bad;
+    clicks(1, 0); wait_s(0.3); check(@"banner and action, nothing in the Island", @"1B"); if (control->_previewCoordinator != coordinator) bad = @"coordinator lost";
+    clicks(1, 0); wait_s(0.3); check(@"a second click keeps the banner", @"B"); wait_s(2); check(@"the banner goes", @"."); 
+    control->_dataSource->_action = @"two"; clicks(1, 0); wait_s(2.2); check(@"another action chosen", @"2B."); record([NSString stringWithFormat:@"[TEST] the banner stays for %.2f s", a->_banners->_for]); if (a->_banners->_for < 1.7 || a->_banners->_for > 2) bad = @"banner time";
+    control->_dataSource->_action = nil; if (link(a, B, O, O)) return bad; clicks(1, 0); wait_s(0.3); check(@"no action chosen: no banner", @"B"); control->_dataSource->_action = @"one"; cc_banner = false; wait_s(1);
+    if (link(a, F, B, C)) return bad;
     // wrong use, missing button: a message, and the working link stays
     CCMActionButton *held = a->_actionHardwareButton; a->_actionHardwareButton = nil; NSString *e = cc_link(B, O, O, P(a)); record([@"[TEST] no Action Button: " stringByAppendingString:e ?: @"accepted"]); if (![e containsString:@"no Action Button"] && !bad) bad = @"missing button";
     a->_actionHardwareButton = held; clicks(1, 0); wait_s(0.6); check(@"old link survives a failed one", @"F");
