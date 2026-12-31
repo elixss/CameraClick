@@ -2,6 +2,8 @@
 
 *[Deutsch](README.de.md)*
 
+<p align="center"><img src="docs/clicks.gif" width="640" alt="One click of Camera Control runs the Action Button's action, two clicks switch Silent Mode, three clicks open the camera"></p>
+
 **Three buttons in one: one, two and three clicks of Camera Control each get their own action.** Choose from:
 
 - **Action Button:** whatever is selected in Settings › Action Button, for example a shortcut. This also works on iPhone Duo, which has no Action Button of its own.

@@ -2,6 +2,8 @@
 
 *[English](README.md)*
 
+<p align="center"><img src="docs/clicks.de.gif" width="640" alt="Ein Klick auf die Kamerasteuerung führt die Aktion der Aktionstaste aus, zwei schalten den Stummmodus, drei öffnen die Kamera"></p>
+
 **Drei Tasten in einer: Ein, zwei und drei Klicks auf die Kamerasteuerung bekommen jeweils eine eigene Aktion.** Zur Wahl stehen:
 
 - **Aktionstaste:** führt aus, was in Einstellungen › Aktionstaste gewählt ist, zum Beispiel einen Kurzbefehl. Das geht auch auf dem iPhone Duo, das selbst keine Aktionstaste hat.
