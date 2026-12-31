@@ -140,6 +140,7 @@ static uint64_t action(CCAction which, uint64_t app, uint64_t manager, uint64_t 
             uint64_t b = msg(app, "valueForKey:", A(str("actionHardwareButton")), 0, 1);
             if (!b) { fail(@"SpringBoard has no Action Button at the moment. Turn it on in CameraClick, restart the iPhone, then try again."); return 0; }
             uint64_t down = inv(b, "performActionsForButtonDown:", 0, NULL), hold = inv(b, "performActionsForButtonLongPress:", 0, NULL), up = inv(b, "performActionsForButtonUp:", 0, NULL);
+            if (cc_attached_pill) return run_all((uint64_t[3]){ down, hold, up }, 3);       // there the picture stays for 2 s by itself
             uint64_t date = keep(inv(far_timer(up), "setFireDate:", 1, A(get(cls("NSDate"), "distantFuture", NULL)))), g[4];
             move_steps(g, expr("CAST(CAST(now(), 'NSNumber') + 1, 'NSDate')", 0), state, slot, date); g[3] = date; uint64_t later = run_all(g, 4);
             send(state, "setObject:forKey:", A(run_all((uint64_t[3]){ down, hold, later }, 3), str("press")));
@@ -201,6 +202,19 @@ static void ios_clicks(uint64_t button, int raise) {
     } else { if (!saved) return; value = saved; raw("objc_setAssociatedObject", (uint64_t[8]){ button, at, 0, 1 }, 0, 0); }
     for (int i = 0; i < 3; i++) send(button, "setValue:forKey:", A(value, str(names[i])));
 }
+// iPhone Duo: while an action is previewed iOS marks its element as "prominent", which stands for a pill as wide as its
+// content. Around the camera of the closed Duo that comes out 23 pt wide instead of 37 and beside the camera. Without the
+// mark iOS draws the pill around the camera, as for its other elements. So SBSystemActionPreviewAssertion says NO here, by
+// the code of a method that does nothing but that; the code it had is kept with the manager.
+bool cc_attached_pill; const char *cc_prominent[4] = { "SBSystemActionPreviewAssertion", "isProminent", "SBSystemApertureProvidedContentElement", "dodgeSensorAreaOnIntrinsicContentSize" };
+static uint64_t method(int i) { uint64_t m = raw("class_getInstanceMethod", (uint64_t[8]){ cls(cc_prominent[i]), sel(cc_prominent[i + 1]) }, 0, 0); if (!m) fail(@"SpringBoard has no %s", cc_prominent[i + 1]); return m; }
+static void attached_pill(uint64_t manager, int on) {
+    uint64_t at = sel(cc_prominent[1]), saved = raw("objc_getAssociatedObject", (uint64_t[8]){ manager, at }, 0, 1); if (g_error || !saved == !on) return;
+    uint64_t m = method(0), code = on ? raw("method_getImplementation", (uint64_t[8]){ method(2) }, 0, 0) : msg(saved, "unsignedLongLongValue", NULL, 0, 0); if (g_error || !code) return;
+    if (on) raw("objc_setAssociatedObject", (uint64_t[8]){ manager, at, get(cls("NSNumber"), "numberWithUnsignedLongLong:", A(raw("method_getImplementation", (uint64_t[8]){ m }, 0, 0))), 1 }, 0, 0);
+    raw("method_setImplementation", (uint64_t[8]){ m, code }, 0, 0);
+    if (!on) raw("objc_setAssociatedObject", (uint64_t[8]){ manager, at, 0, 1 }, 0, 0);
+}
 // A notify(3) state set by SpringBoard: it is gone when SpringBoard is, so the app can tell that a respring ended the link.
 static void tell(uint64_t on) {
     uint64_t t; int *token = scratch(8, &t); *token = -1; raw("notify_register_check", (uint64_t[8]){ text(CC_LINKED), t }, 0, 0);
@@ -214,7 +228,7 @@ static NSObject *gate(void) { static NSObject *g; static dispatch_once_t once; d
 NSString *cc_unlink(uint64_t application) { @synchronized (gate()) {
     g_error = nil; place p = find_place(application); uint64_t old = old_link(&p); drop_old(&p, old);
     if (old) raw("objc_setAssociatedObject", (uint64_t[8]){ p.manager, p.keysel, 0, 1 }, 0, 0);
-    ios_clicks(key(p.app, "captureHardwareButton"), 0); tell(0);
+    ios_clicks(key(p.app, "captureHardwareButton"), 0); attached_pill(p.manager, 0); tell(0);
     return finish("unlink");
 } }
 
@@ -259,7 +273,7 @@ NSString *cc_link(CCAction one, CCAction two, CCAction three, uint64_t applicati
     // not keep its observers).
     uint64_t old = old_link(&p);
     if (!g_error) { drop_old(&p, old); raw("objc_setAssociatedObject", (uint64_t[8]){ p.manager, p.keysel, press, 1 }, 0, 0); send(p.center, "addObserver:selector:name:object:", A(press, sel("invoke"), p.name, 0)); }
-    ios_clicks(button, 1); tell(1);
+    ios_clicks(button, 1); if (cc_attached_pill) attached_pill(p.manager, 1); tell(1);
     return finish([NSString stringWithFormat:@"link %ld/%ld/%ld", (long)one, (long)two, (long)three].UTF8String);
 } }
 

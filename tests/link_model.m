@@ -13,6 +13,12 @@ static void note(NSString *s) { [gLog appendString:s]; if (!NSThread.isMainThrea
 @end
 @interface CCMControl : NSObject { @public id _previewCoordinator; CCMSource *_dataSource; } @end
 @implementation CCMControl @end
+// iOS's "prominent" mark of a preview, and a method that says NO
+@interface CCMAssertion : NSObject @end
+@implementation CCMAssertion
+- (BOOL)isProminent { return YES; }
+- (BOOL)never { return NO; }
+@end
 @interface CCMActionButton : NSObject { @public id _buttonActiveAssertion; BOOL _suppressed, _suppressNext, _performed; double _shown, _since; CCMControl *_systemActionControl; } @end
 @implementation CCMActionButton     // the state machine of the three native methods
 - (void)performActionsForButtonDown:(id)e { if (_buttonActiveAssertion || e) { note(@"?"); return; } _buttonActiveAssertion = [NSObject new]; _suppressed = _suppressNext; _performed = NO; _since = CFAbsoluteTimeGetCurrent(); }
@@ -141,6 +147,12 @@ NSString *link_self_test(void (^record)(NSString *), BOOL faults) {
     clicks(1, 0); wait_s(0.6); check(@"and the next one", @"F");
     // the iOS setting is changed meanwhile: iOS acts once, then no more
     on_main(^{ cap->_clickCountToActivateApp = 1; [cap reset]; }); clicks(1, 0); wait_s(0.6); check(@"iOS setting changed", @"iF"); clicks(1, 0); wait_s(0.6); check(@"iOS is held back again", @"F");
+    // iPhone Duo: no prominent pill while linked, the action at once; iOS as before after "Turn off"
+    cc_attached_pill = true; cc_prominent[0] = cc_prominent[2] = "CCMAssertion"; cc_prominent[3] = "never"; CCMAssertion *mark = [CCMAssertion new];
+    void (^prominent)(BOOL, NSString *) = ^(BOOL want, NSString *name) { BOOL ok = mark.isProminent == want; if (!ok && !bad) bad = name; record([NSString stringWithFormat:@"[TEST] %@ %@", ok ? @"ok  " : @"FAIL", name]); };
+    prominent(YES, @"prominent before"); if (link(a, B, O, O)) return bad; prominent(NO, @"not prominent while linked"); if (link(a, B, F, O)) return bad; prominent(NO, @"nor after a new choice");
+    clicks(1, 0); wait_s(0.6); check(@"the action on the Duo", @"B"); if (b->_shown > 0.1 && !bad) bad = @"held on the Duo";
+    if (cc_unlink(P(a)) && !bad) bad = @"unlink on the Duo"; prominent(YES, @"prominent again after turning off"); if (cc_unlink(P(a)) && !bad) bad = @"second unlink"; prominent(YES, @"and still"); cc_attached_pill = false;
     if (link(a, F, B, C)) return bad;
     // wrong use, missing button: a message, and the working link stays
     CCMActionButton *held = a->_actionHardwareButton; a->_actionHardwareButton = nil; NSString *e = cc_link(B, O, O, P(a)); record([@"[TEST] no Action Button: " stringByAppendingString:e ?: @"accepted"]); if (![e containsString:@"no Action Button"] && !bad) bad = @"missing button";
@@ -149,13 +161,14 @@ NSString *link_self_test(void (^record)(NSString *), BOOL faults) {
     if (cc_unlink(P(a)) && !bad) bad = @"unlink"; notify_get_state(token, &told); notify_cancel(token); if (told && !bad) bad = @"unlink not told"; clicks(1, 0); wait_s(0.6); check(@"unlinked, iOS as before", @"i");
 #ifdef CC_DIRECT
     if (faults) {       // a failure of any single call: no half link that acts, and never two
-        int clean = 0, late = 0; CCMApplication *m = model(); gCapture = nil;
+        int clean = 0, late = 0; CCMApplication *m = model(); gCapture = nil; cc_attached_pill = true;
         for (int i = 1; i <= total; i++) @autoreleasepool { g_cc_calls = 0; g_cc_fail_at = i; NSString *err = cc_link(F, O, O, P(m)); press(); wait_s(0.002); BOOL quiet = !gLog.length, once = [gLog isEqual:@"F"]; [gLog setString:@""];
             // calls that only happen for other actions are not reached: then the link is complete. The last calls only hold
             // iOS's own launch back, which the link repeats at every press: it works, and only once per press.
             if (err ? quiet : g_cc_calls < i) clean++; else if (err && once) late++; else record([NSString stringWithFormat:@"[TEST] fault %d: %@", i, err]);
-            g_cc_fail_at = 0; cc_unlink(P(m)); }
-        record([NSString stringWithFormat:@"[TEST] of %d failure points %d leave nothing behind, %d a complete link", total, clean, late]); if ((clean + late != total || late > 10) && !bad) bad = @"failure points";
+            g_cc_fail_at = 0; cc_unlink(P(m)); if (!mark.isProminent && !bad) bad = @"prominent mark not put back"; }
+        cc_attached_pill = false;
+        record([NSString stringWithFormat:@"[TEST] of %d failure points %d leave nothing behind, %d a complete link", total, clean, late]); if ((clean + late != total || late > 30) && !bad) bad = @"failure points";
     }
 #endif
     record(bad ? [@"[TEST] RESULT: FAILED: " stringByAppendingString:bad] : @"[TEST] RESULT: all checks passed"); return bad;
