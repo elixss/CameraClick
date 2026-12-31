@@ -5,11 +5,11 @@
 #import <objc/runtime.h>
 static NSMutableString *gLog; static double gLast;
 static void note(NSString *s) { [gLog appendString:s]; if (!NSThread.isMainThread) [gLog appendString:@"!"]; gLast = CFAbsoluteTimeGetCurrent(); }
-@interface CCMActionButton : NSObject { @public id _buttonActiveAssertion; BOOL _suppressed, _suppressNext, _performed; } @end
+@interface CCMActionButton : NSObject { @public id _buttonActiveAssertion; BOOL _suppressed, _suppressNext, _performed; double _shown, _since; } @end
 @implementation CCMActionButton     // the state machine of the three native methods
-- (void)performActionsForButtonDown:(id)e { if (_buttonActiveAssertion || e) { note(@"?"); return; } _buttonActiveAssertion = [NSObject new]; _suppressed = _suppressNext; _performed = NO; }
+- (void)performActionsForButtonDown:(id)e { if (_buttonActiveAssertion || e) { note(@"?"); return; } _buttonActiveAssertion = [NSObject new]; _suppressed = _suppressNext; _performed = NO; _since = CFAbsoluteTimeGetCurrent(); }
 - (void)performActionsForButtonLongPress:(id)e { if (_suppressed || _performed) { note(@"s"); return; } _performed = YES; note(@"B"); }
-- (void)performActionsForButtonUp:(id)e { _buttonActiveAssertion = nil; }
+- (void)performActionsForButtonUp:(id)e { if (!_buttonActiveAssertion) note(@"?"); _buttonActiveAssertion = nil; _shown = CFAbsoluteTimeGetCurrent() - _since; }
 @end
 @interface CCMFlashlight : NSObject @end
 @implementation CCMFlashlight
@@ -93,8 +93,9 @@ NSString *link_self_test(void (^record)(NSString *), BOOL faults) {
     clicks(3, 0.12); wait_s(0.6); check(@"three clicks again", @"U");
     clicks(4, 0.12); wait_s(0.6); check(@"four clicks are three and one", @"MB");
     clicks(1, 0); wait_s(0.5); clicks(1, 0); wait_s(0.6); check(@"two single clicks", @"BB");
-    b->_suppressNext = YES; clicks(1, 0); wait_s(0.6); check(@"suppressed Action Button", @"s"); b->_suppressNext = NO; if (b->_buttonActiveAssertion) bad = @"assertion kept";
-    clicks(1, 0); wait_s(0.6); check(@"and the next click", @"B"); if (b->_buttonActiveAssertion) bad = @"assertion kept";
+    b->_suppressNext = YES; clicks(1, 0); wait_s(0.6); check(@"suppressed Action Button", @"s"); b->_suppressNext = NO;
+    clicks(1, 0); wait_s(0.6); check(@"and the next click", @"B"); if (!b->_buttonActiveAssertion) bad = @"shown too briefly"; wait_s(0.9); if (b->_buttonActiveAssertion) bad = @"assertion kept";
+    record([NSString stringWithFormat:@"[TEST] the action is shown for %.2f s", b->_shown]); if (b->_shown < 0.9 || b->_shown > 1.2) bad = @"time shown";
     // a new choice replaces the old one
     if (link(a, F, O, O)) return bad;
     t = CFAbsoluteTimeGetCurrent(); clicks(1, 0); wait_s(0.1); check(@"new choice", @"F"); timing(@"only one click assigned: at once", t, 0, 0.05);

@@ -20,7 +20,8 @@
 // The actions:
 //   Action Button   Down, LongPress, Up on SpringBoard's own SBActionHardwareButton. Down takes an assertion, LongPress
 //                   performs the selection unless it is suppressed, Up always gives the assertion back. The argument
-//                   is not used. The object exists only when SpringBoard started with RingerButtonCapability on.
+//                   is not used. Up comes a second later: iOS shows the action, in the Dynamic Island or as a banner,
+//                   from Down to Up. The object exists only when SpringBoard started with RingerButtonCapability on.
 //   Flashlight      the toggle of SBFlashlightActivityManager
 //   Camera Control  -simulateClickActivationLaunchForBundleIdentifier:completion: goes the way of a real click (prepare,
 //                   then activate, so also on the Lock Screen), with the app from iOS's settings, else Camera. The
@@ -117,8 +118,14 @@ static uint64_t action(CCAction which, uint64_t app, uint64_t manager, uint64_t 
         case CCActionActionButton: {
             uint64_t b = msg(app, "valueForKey:", A(str("actionHardwareButton")), 0, 1);
             if (!b) { fail(@"SpringBoard has no Action Button at the moment. Turn it on in CameraClick, restart the iPhone, then try again."); return 0; }
-            uint64_t v[3] = { inv(b, "performActionsForButtonDown:", 0, NULL), inv(b, "performActionsForButtonLongPress:", 0, NULL), inv(b, "performActionsForButtonUp:", 0, NULL) };
-            return run_all(v, 3); }
+            uint64_t down = inv(b, "performActionsForButtonDown:", 0, NULL), hold = inv(b, "performActionsForButtonLongPress:", 0, NULL), up = inv(b, "performActionsForButtonUp:", 0, NULL);
+            uint64_t date = keep(inv(far_timer(up), "setFireDate:", 1, A(get(cls("NSDate"), "distantFuture", NULL)))), g[4];
+            move_steps(g, expr("CAST(CAST(now(), 'NSNumber') + 1, 'NSDate')", 0), state, slot, date); g[3] = date; uint64_t later = run_all(g, 4);
+            send(state, "setObject:forKey:", A(run_all((uint64_t[3]){ down, hold, later }, 3), str("press")));
+            send(state, "setObject:forKey:", A(run_all((uint64_t[4]){ up, down, hold, later }, 4), str("repress")));     // the button is still held by the click before
+            uint64_t go = inv(down, "invoke", 0, NULL), aim = keep(inv(go, "setTarget:", 1, A(down))), t[5];
+            move_steps(t, expr("TERNARY(app.actionHardwareButton.buttonActiveAssertion == nil, press, repress)", 0), state, slot, aim); t[3] = aim; t[4] = go;
+            return run_all(t, 5); }
         case CCActionFlashlight: return inv(manager, "flashlightActivityElementRequestsTogglingFlashlight:", 0, NULL);
         case CCActionSilentMode: {
             uint64_t unmuted = get(cls("NSPredicate"), "predicateWithFormat:argumentArray:", A(str("ringerMuted == NO"), 0));
