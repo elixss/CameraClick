@@ -98,6 +98,10 @@ static NSString *const kName = @"SBCaptureHardwareButtonPressNotification";
 static void on_main(void (^b)(void)) { if (NSThread.isMainThread) b(); else dispatch_sync(dispatch_get_main_queue(), b); }
 static void wait_s(double s) { if (NSThread.isMainThread) [NSRunLoop.mainRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:s]]; else [NSThread sleepForTimeInterval:s]; }
 static CCMCapture *gCapture;
+// How long the main thread stood still at most: a phone in use can hold up the app, and then the clicks come at wrong times.
+static double gTick, gStall;
+static void watch_main(void) { gTick = CFAbsoluteTimeGetCurrent(); NSTimer *t = [NSTimer timerWithTimeInterval:0.02 repeats:YES block:^(NSTimer *x) { double n = CFAbsoluteTimeGetCurrent(); if (n - gTick > gStall) gStall = n - gTick; gTick = n; }];
+    [NSRunLoop.mainRunLoop addTimer:t forMode:NSRunLoopCommonModes]; }
 static void press(void) { on_main(^{ @autoreleasepool { [gCapture press]; [NSNotificationCenter.defaultCenter postNotificationName:kName object:nil]; } }); }
 static void clicks(int n, double gap) { for (int i = 0; i < n; i++) { if (i) wait_s(gap); press(); } }
 
@@ -105,9 +109,9 @@ static void clicks(int n, double gap) { for (int i = 0; i < n; i++) { if (i) wai
 extern int g_cc_calls, g_cc_fail_at;
 #endif
 NSString *link_self_test(void (^record)(NSString *), BOOL faults) {
-    __block NSString *bad = nil; gLog = [NSMutableString string];
-    void (^check)(NSString *, NSString *) = ^(NSString *name, NSString *want) { __block NSString *got; on_main(^{ got = [gLog copy]; [gLog setString:@""]; });
-        BOOL ok = [got isEqual:want]; if (!ok && !bad) bad = name; record([NSString stringWithFormat:@"[TEST] %@ %@%@", ok ? @"ok  " : @"FAIL", name, ok ? @"" : [NSString stringWithFormat:@": \"%@\", expected \"%@\"", got, want]]); };
+    __block NSString *bad = nil; gLog = [NSMutableString string]; on_main(^{ watch_main(); });
+    void (^check)(NSString *, NSString *) = ^(NSString *name, NSString *want) { __block NSString *got; __block double still; on_main(^{ got = [gLog copy]; [gLog setString:@""]; still = gStall; gStall = 0; });
+        BOOL ok = [got isEqual:want]; if (!ok && !bad) bad = name; record([NSString stringWithFormat:@"[TEST] %@ %@%@", ok ? @"ok  " : @"FAIL", name, ok ? @"" : [NSString stringWithFormat:@": \"%@\", expected \"%@\" (main thread stood still for %.0f ms)", got, want, still * 1e3]]); if (ok && still > 0.15) record([NSString stringWithFormat:@"[TEST]      main thread stood still for %.0f ms", still * 1e3]); };
     void (^timing)(NSString *, double, double, double) = ^(NSString *name, double from, double lo, double hi) { double t = gLast - from; BOOL ok = t >= lo && t <= hi; if (!ok && !bad) bad = name;
         record([NSString stringWithFormat:@"[TEST] %@ %@: %.0f ms", ok ? @"ok  " : @"FAIL", name, t * 1e3]); };
     NSString *(^link)(CCMApplication *, CCAction, CCAction, CCAction) = ^(CCMApplication *a, CCAction x, CCAction y, CCAction z) { NSString *e = cc_link(x, y, z, P(a)); if (e && !bad) bad = e; if (e) record([@"[TEST] FAIL link: " stringByAppendingString:e]); return e; };
